@@ -1,0 +1,1145 @@
+local WindUI = loadstring(game:HttpGet("https://github.com/Footagesus/WindUI/releases/latest/download/main.lua"))()
+
+local Players = game:GetService("Players")
+local RunService = game:GetService("RunService")
+local UserInputService = game:GetService("UserInputService")
+local ReplicatedStorage = game:GetService("ReplicatedStorage")
+local Workspace = game:GetService("Workspace")
+local LP = Players.LocalPlayer
+local genv = getgenv and getgenv() or _G
+
+do
+    local RAIZ = "ZeronilHub"
+    local DIR = RAIZ .. "/Duelos"
+    genv.ZeronilHub_DIR_DUELOS = DIR
+    local function mk(p)
+        pcall(function() if makefolder and isfolder and not isfolder(p) then makefolder(p) end end)
+    end
+    mk(RAIZ) mk(DIR) mk(DIR .. "/Configs") mk(DIR .. "/Cache") mk(DIR .. "/WindUI")
+end
+
+local ZeronilHubLimp = {}
+if genv.__ZeronilHubLimpiar then pcall(genv.__ZeronilHubLimpiar) end
+
+local Window = WindUI:CreateWindow({
+    Title = "ZeronilHub",
+    Author = "ZeronilHub",
+    Folder = "ZeronilHub",
+    Theme = "Dark",
+    Size = UDim2.fromOffset(520, 405),
+    MinSize = Vector2.new(440, 335),
+    MaxSize = Vector2.new(650, 500),
+    Transparent = false,
+    Acrylic = false,
+    SideBarWidth = 145,
+    ElementsRadius = 12,
+    ScrollBarEnabled = true,
+    HideSearchBar = true,
+    Resizable = true,
+    ModernLayout = true,
+    ModernLayoutMergeElements = false,
+    HidePanelBackground = false,
+    BottomDragBarEnabled = true,
+    Topbar = { Height = 42, ButtonsType = "Default" },
+    OpenButton = {
+        Enabled = true,
+        Title = "ZeronilHub",
+        OnlyMobile = false,
+        Draggable = true,
+        Scale = 0.82,
+        StrokeThickness = 1,
+        Color = ColorSequence.new(Color3.fromRGB(118,118,124), Color3.fromRGB(164,164,170))
+    }
+})
+
+local function Notify(title, text, duration)
+    pcall(function()
+        WindUI:Notify({ Title = title, Content = text, Duration = duration or 3 })
+    end)
+end
+
+local function getScoreboard()
+    local pg = LP:FindFirstChild("PlayerGui"); if not pg then return nil end
+    local main = pg:FindFirstChild("Main"); if not main then return nil end
+    local frame = main:FindFirstChild("MainGameFrame"); if not frame then return nil end
+    return frame:FindFirstChild("IngameScore")
+end
+
+local teamState = {
+    Snapshot = {},
+    Scoreboard = nil,
+    InGame = false,
+    LocalGame = nil,
+    LastRefresh = 0,
+    RefreshInterval = 2,
+    Dirty = true,
+}
+
+local function refreshTeams(force)
+    local now = os.clock()
+    local localGame = LP:GetAttribute("Game")
+    if not force and not teamState.Dirty and now - teamState.LastRefresh < teamState.RefreshInterval
+        and teamState.LocalGame == localGame and (not teamState.Scoreboard or teamState.Scoreboard.Parent) then
+        return teamState.Snapshot
+    end
+    teamState.LastRefresh = now
+    teamState.LocalGame = localGame
+    local snapshot = {}
+    local score = getScoreboard()
+    teamState.Scoreboard = score
+    for _, teamName in ipairs({ "TeamRed", "TeamBlue" }) do
+        local folder = score and score:FindFirstChild(teamName)
+        if folder then
+            local team = teamName == "TeamRed" and "Red" or "Blue"
+            for _, entry in ipairs(folder:GetChildren()) do
+                if entry:IsA("GuiObject") then
+                    snapshot[string.lower(entry.Name)] = team
+                end
+            end
+        end
+    end
+    teamState.Snapshot = snapshot
+    teamState.Dirty = false
+    teamState.InGame = score ~= nil and snapshot[string.lower(LP.Name)] ~= nil
+    return snapshot
+end
+
+local function resolvePlayerTeam(targetPlayer)
+    if not targetPlayer then return nil end
+    local snapshot = refreshTeams(false)
+    local byName = snapshot[string.lower(targetPlayer.Name)]
+    if byName then return byName end
+    local attr = targetPlayer:GetAttribute("Team") or targetPlayer:GetAttribute("team")
+    if attr ~= nil and tostring(attr) ~= "" then return tostring(attr) end
+    if targetPlayer.Team then return targetPlayer.Team.Name end
+    return nil
+end
+
+local function isInSameGame(targetPlayer)
+    if not targetPlayer or targetPlayer == LP or not targetPlayer.Parent then return false end
+    local roster = refreshTeams(false)
+    if not teamState.InGame or not roster[string.lower(targetPlayer.Name)] then return false end
+    local myGame = LP:GetAttribute("Game")
+    local targetGame = targetPlayer:GetAttribute("Game")
+    if myGame ~= nil and myGame ~= "" and targetGame ~= nil and targetGame ~= "" and myGame ~= targetGame then
+        return false
+    end
+    return true
+end
+
+local function playersAreEnemies(a, b)
+    if not a or not b or a == b then return false end
+    local t1 = resolvePlayerTeam(a)
+    local t2 = resolvePlayerTeam(b)
+    if t1 ~= nil and t2 ~= nil then return t1 ~= t2 end
+    return true
+end
+
+local function isTargetAlive(targetPlayer)
+    local char = targetPlayer and targetPlayer.Character
+    local hum = char and char:FindFirstChildOfClass("Humanoid")
+    return hum ~= nil and hum.Health >= 5
+end
+
+local function IsEnemy(plr)
+    return isInSameGame(plr) and plr.Character ~= nil and isTargetAlive(plr) and playersAreEnemies(LP, plr)
+end
+
+local function IsAlive(plr)
+    local c = plr and plr.Character
+    local h = c and c:FindFirstChildOfClass("Humanoid")
+    return h and h.Health > 0
+end
+
+local ZeronilHub_SAFE_ZONES = {
+    { Center = Vector3.new(-320.50, 280.82, 16.00), Radius = 500 },
+    { Center = Vector3.new(1564.14, -155.45, 40.04), Radius = 300 },
+}
+
+local function ZeronilHubEstaEnLobby()
+    local character = LP.Character
+    if not character then return true end
+    if character:FindFirstChildOfClass("ForceField") then return true end
+    if LP.Team then
+        local name = LP.Team.Name:lower()
+        if name:find("lobby") or name:find("spectat") or name:find("menu") or name:find("dead") then
+            return true
+        end
+    end
+    local root = character:FindFirstChild("HumanoidRootPart")
+    if root then
+        for _, zone in ipairs(ZeronilHub_SAFE_ZONES) do
+            if (root.Position - zone.Center).Magnitude <= zone.Radius then return true end
+        end
+    end
+    return false
+end
+
+local function isKnifeTool(tool)
+    if not tool or not tool:IsA("Tool") then return false end
+    if tool:FindFirstChild("fire") or tool:FindFirstChild("showBeam") then return false end
+    if tool:FindFirstChild("Slash") or tool:FindFirstChild("SlashStart") then return true end
+    local n = tool.Name:lower()
+    return n:find("knife",1,true) ~= nil or n:find("cuchillo",1,true) ~= nil
+        or n:find("dagger",1,true) ~= nil
+end
+
+local function ZeronilHubEsPistola(tool)
+    return tool ~= nil and tool:IsA("Tool") and tool:FindFirstChild("showBeam") ~= nil
+end
+
+local EspGui = Instance.new("ScreenGui")
+EspGui.Name = "ZeronilHub_esp"
+EspGui.ResetOnSpawn = false
+EspGui.IgnoreGuiInset = true
+EspGui.DisplayOrder = 4
+pcall(function() EspGui.Parent = gethui and gethui() or game:GetService("CoreGui") end)
+
+local ESP_Data = {}
+local MAX_ESP_DISTANCE = 1500
+local espEnabled = false
+local espBoxEnabled = false
+local espTracerEnabled = false
+local espSkeletonEnabled = false
+local espColor = Color3.fromRGB(255, 80, 110)
+
+local SKELETON_R15 = {
+    {"Head", "UpperTorso"},
+    {"UpperTorso", "LeftUpperArm"},
+    {"UpperTorso", "RightUpperArm"},
+    {"LeftUpperArm", "LeftLowerArm"},
+    {"RightUpperArm", "RightLowerArm"},
+    {"UpperTorso", "LowerTorso"},
+    {"LowerTorso", "LeftUpperLeg"},
+    {"LowerTorso", "RightUpperLeg"},
+    {"LeftUpperLeg", "LeftLowerLeg"},
+    {"RightUpperLeg", "RightLowerLeg"},
+}
+local SKELETON_R6 = {
+    {"Head", "Torso"},
+    {"Torso", "Left Arm"},
+    {"Torso", "Right Arm"},
+    {"Torso", "Left Leg"},
+    {"Torso", "Right Leg"},
+}
+
+local function destroyESP(plr)
+    local d = ESP_Data[plr]; if not d then return end
+    if d.box then pcall(function() d.box:Destroy() end) end
+    if d.tracer then pcall(function() d.tracer:Destroy() end) end
+    if d.skeleton then
+        for _, line in pairs(d.skeleton) do pcall(function() line:Destroy() end) end
+    end
+    ESP_Data[plr] = nil
+end
+
+local function createESP(plr)
+    if plr == LP then return end
+    local char = plr.Character; if not char then return end
+    if not (char:FindFirstChild("Head") and char:FindFirstChild("HumanoidRootPart")) then return end
+    destroyESP(plr)
+    local d = { skeleton = {} }
+    ESP_Data[plr] = d
+
+    d.box = Instance.new("Frame", EspGui)
+    d.box.BackgroundTransparency = 1
+    d.box.BorderSizePixel = 0
+    d.box.Visible = false
+    d.box.ZIndex = 2
+    Instance.new("UICorner", d.box).CornerRadius = UDim.new(0, 4)
+    d.boxStroke = Instance.new("UIStroke", d.box)
+    d.boxStroke.Color = espColor
+    d.boxStroke.Thickness = 1.5
+
+    d.tracer = Instance.new("Frame", EspGui)
+    d.tracer.AnchorPoint = Vector2.new(0.5, 0.5)
+    d.tracer.BackgroundColor3 = espColor
+    d.tracer.BorderSizePixel = 0
+    d.tracer.Visible = false
+    d.tracer.ZIndex = 1
+end
+
+local function setLine(f, from, to, thick, color)
+    local dx, dy = to.X - from.X, to.Y - from.Y
+    local dist = math.sqrt(dx*dx + dy*dy)
+    if dist < 1 then f.Visible = false; return end
+    f.AnchorPoint = Vector2.new(0.5, 0.5)
+    f.Size = UDim2.new(0, dist, 0, thick or 1.5)
+    f.Position = UDim2.new(0, (from.X+to.X)/2, 0, (from.Y+to.Y)/2)
+    f.Rotation = math.deg(math.atan2(dy, dx))
+    f.BackgroundColor3 = color
+    f.Visible = true
+end
+
+local function getBoxBounds(char, cam)
+    local head = char:FindFirstChild("Head")
+    local hrp = char:FindFirstChild("HumanoidRootPart")
+    local hum = char:FindFirstChildOfClass("Humanoid")
+    if not (head and hrp and hum) then return nil end
+    local hipH = hum.HipHeight or 2
+    local topPos = head.Position + Vector3.new(0, 1.5, 0)
+    local bottomPos = hrp.Position - Vector3.new(0, hipH + 1.2, 0)
+    local spT, onT = cam:WorldToViewportPoint(topPos)
+    local spB, onB = cam:WorldToViewportPoint(bottomPos)
+    local spH, onH = cam:WorldToViewportPoint(hrp.Position)
+    if spH.Z <= 0 then return nil end
+    local topY = onT and spT.Y or (spH.Y - 120)
+    local botY = onB and spB.Y or (spH.Y + 180)
+    local height = math.abs(botY - topY)
+    if height < 5 then return nil end
+    local distToCam = (hrp.Position - cam.CFrame.Position).Magnitude
+    local minHeight = math.clamp(400 / math.max(distToCam, 1), 20, 800)
+    if height < minHeight then
+        local centerY = (topY + botY) / 2
+        height = minHeight
+        topY = centerY - height / 2
+        botY = centerY + height / 2
+    end
+    local width = height * 0.92
+    return spH.X - width/2, topY, width, height
+end
+
+local function updateESP()
+    local cam = Workspace.CurrentCamera; if not cam then return end
+    local vp = cam.ViewportSize
+    local myHRP = LP.Character and LP.Character:FindFirstChild("HumanoidRootPart")
+    if not myHRP then return end
+    local myPos = myHRP.Position
+    for plr, d in pairs(ESP_Data) do
+        local char = plr.Character
+        local hrp = char and char:FindFirstChild("HumanoidRootPart")
+        local head = char and char:FindFirstChild("Head")
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not char or not hum or hum.Health <= 0 or not hrp or not head then
+            destroyESP(plr)
+        else
+            local distance = (hrp.Position - myPos).Magnitude
+            local sameTeam = not playersAreEnemies(LP, plr)
+            local active = espEnabled and not sameTeam and distance <= MAX_ESP_DISTANCE and isInSameGame(plr)
+            if not active then
+                d.box.Visible = false
+                d.tracer.Visible = false
+                for _, line in pairs(d.skeleton) do line.Visible = false end
+            else
+                if espBoxEnabled then
+                    local x, y, w, h = getBoxBounds(char, cam)
+                    if x then
+                        d.box.Position = UDim2.new(0, x, 0, y)
+                        d.box.Size = UDim2.new(0, w, 0, h)
+                        d.box.Visible = true
+                        d.boxStroke.Color = espColor
+                    else
+                        d.box.Visible = false
+                    end
+                else
+                    d.box.Visible = false
+                end
+                if espTracerEnabled then
+                    local sp, on = cam:WorldToViewportPoint(hrp.Position)
+                    if on and sp.Z > 0 then
+                        local origin = Vector2.new(vp.X/2, vp.Y)
+                        setLine(d.tracer, origin, Vector2.new(sp.X, sp.Y), 1.5, espColor)
+                    else
+                        d.tracer.Visible = false
+                    end
+                else
+                    d.tracer.Visible = false
+                end
+                if espSkeletonEnabled then
+                    local isR15 = char:FindFirstChild("UpperTorso") ~= nil
+                    local links = isR15 and SKELETON_R15 or SKELETON_R6
+                    local positions = {}
+                    for _, link in ipairs(links) do
+                        for _, partName in ipairs(link) do
+                            if not positions[partName] then
+                                local part = char:FindFirstChild(partName)
+                                if part and part:IsA("BasePart") then
+                                    local sp, on = cam:WorldToViewportPoint(part.Position)
+                                    if on and sp.Z > 0 then
+                                        positions[partName] = Vector2.new(sp.X, sp.Y)
+                                    end
+                                end
+                            end
+                        end
+                    end
+                    for i, link in ipairs(links) do
+                        local from = positions[link[1]]
+                        local to = positions[link[2]]
+                        local line = d.skeleton[i]
+                        if from and to then
+                            if not line then
+                                line = Instance.new("Frame", EspGui)
+                                line.AnchorPoint = Vector2.new(0.5, 0.5)
+                                line.BorderSizePixel = 0
+                                line.ZIndex = 2
+                                d.skeleton[i] = line
+                            end
+                            setLine(line, from, to, 1.5, espColor)
+                        elseif line then
+                            line.Visible = false
+                        end
+                    end
+                else
+                    for _, line in pairs(d.skeleton) do line.Visible = false end
+                end
+            end
+        end
+    end
+end
+
+local function setupPlayerESP(plr)
+    if plr == LP then return end
+    plr.CharacterAdded:Connect(function(char)
+        char:WaitForChild("HumanoidRootPart", 5)
+        char:WaitForChild("Head", 5)
+        createESP(plr)
+    end)
+    plr.CharacterRemoving:Connect(function() destroyESP(plr) end)
+    if plr.Character and plr.Character:FindFirstChild("HumanoidRootPart") and plr.Character:FindFirstChild("Head") then
+        createESP(plr)
+    end
+end
+for _, p in ipairs(Players:GetPlayers()) do setupPlayerESP(p) end
+Players.PlayerAdded:Connect(setupPlayerESP)
+Players.PlayerRemoving:Connect(destroyESP)
+
+local function rebuildAllESP()
+    for plr in pairs(ESP_Data) do destroyESP(plr) end
+    if espEnabled then
+        for _, plr in ipairs(Players:GetPlayers()) do
+            if plr ~= LP and plr.Character then createESP(plr) end
+        end
+    end
+end
+
+RunService.RenderStepped:Connect(updateESP)
+
+local FovGui = Instance.new("ScreenGui")
+FovGui.Name = "ZeronilHub_fov"
+FovGui.ResetOnSpawn = false
+FovGui.IgnoreGuiInset = true
+FovGui.DisplayOrder = 5
+pcall(function() FovGui.Parent = gethui and gethui() or game:GetService("CoreGui") end)
+
+local FovFrame = Instance.new("Frame", FovGui)
+FovFrame.AnchorPoint = Vector2.new(0.5,0.5)
+FovFrame.BackgroundTransparency = 1
+FovFrame.BorderSizePixel = 0
+FovFrame.Visible = false
+Instance.new("UICorner", FovFrame).CornerRadius = UDim.new(1,0)
+local FovStroke = Instance.new("UIStroke", FovFrame)
+FovStroke.Color = Color3.fromRGB(255,255,255)
+FovStroke.Thickness = 2
+
+local fovVisiblePreference = false
+local fovRadius = 120
+
+local ZeronilHubSK = { on = false, tp = true, wall = true, cache = nil, t = 0, zona = "Torso", capturado = nil, lanzRemote = nil }
+local ZeronilHubAT = { on = false, cada = 1.2, ultimo = 0, ocupado = false, remoto = nil, auto = false, autoT = 0, wall = true, modoRafaga = false, rafaga = 3 }
+genv.ZeronilHub_SK = ZeronilHubSK
+genv.ZeronilHub_AT = ZeronilHubAT
+
+local aimbotState = {
+    autoShootEnabled = false,
+    autoShootAgresivoEnabled = false,
+    autoShootTargetPart = "Cabeza",
+    autoSacarArmaEnabled = false,
+    silentAimManualEnabled = false,
+    silentAimFovEnabled = false,
+    silentAimTargetPart = "Cabeza",
+    TargetPart = nil,
+}
+genv.ZeronilHub_Aimbot = aimbotState
+
+local function ZeronilHubVivo()
+    local ch = LP.Character
+    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+    return ch, (hum ~= nil and hum.Health > 0)
+end
+
+local function ZeronilHubParteZona(modelo)
+    if ZeronilHubSK.zona == "Cabeza" then return modelo:FindFirstChild("Head") end
+    return modelo:FindFirstChild("UpperTorso") or modelo:FindFirstChild("Torso") or modelo:FindFirstChild("HumanoidRootPart")
+end
+
+function ZeronilHubSK.esCuch(tool)
+    if not (tool and tool:IsA("Tool")) then return false end
+    if tool:FindFirstChild("fire") or tool:FindFirstChild("showBeam") then return false end
+    return tool:FindFirstChild("Slash") ~= nil or tool:FindFirstChild("SlashStart") ~= nil
+end
+
+local ZeronilHubKillRemote
+local ZeronilHubUltimoGolpe = 0
+function ZeronilHubSK.matar(pt)
+    task.wait(0.1)
+    if os.clock() - ZeronilHubUltimoGolpe < 0.25 then return end
+    if not (pt and pt.Parent) then return end
+    local pl = Players:GetPlayerFromCharacter(pt.Parent)
+    local hum = pt.Parent:FindFirstChildOfClass("Humanoid")
+    if not (pl and pl ~= LP and hum and hum.Health > 0) then return end
+    if not (ZeronilHubKillRemote and ZeronilHubKillRemote.Parent) and ZeronilHubSK.capturado and ZeronilHubSK.capturado.Parent then
+        ZeronilHubKillRemote = ZeronilHubSK.capturado
+    end
+    if not (ZeronilHubKillRemote and ZeronilHubKillRemote.Parent) then
+        pcall(function()
+            local net = require(ReplicatedStorage:WaitForChild("Packages"):WaitForChild("Net"))
+            ZeronilHubKillRemote = net:RemoteEvent("KnifeKill")
+        end)
+    end
+    if not (ZeronilHubKillRemote and ZeronilHubKillRemote.Parent) then
+        Notify("KNIFE", "No encontre KnifeKill remote", 3)
+        return
+    end
+    ZeronilHubUltimoGolpe = os.clock()
+    pcall(function() ZeronilHubKillRemote:FireServer("bb15e94b-1af0-48fe-be2b-b2f9e007565a", pl, pt.Position) end)
+end
+
+local knifeParams = RaycastParams.new()
+knifeParams.FilterType = Enum.RaycastFilterType.Exclude
+
+function ZeronilHubSK.pick(libre)
+    local ahora = os.clock()
+    if not libre and ahora - ZeronilHubSK.t < 0.05 then return ZeronilHubSK.cache end
+    if not libre then ZeronilHubSK.t = ahora ZeronilHubSK.cache = nil end
+    local ch, ok = ZeronilHubVivo()
+    local cam2 = Workspace.CurrentCamera
+    if not (ok and cam2) then return nil end
+    local raiz = ch:FindFirstChild("HumanoidRootPart")
+    if not raiz then return nil end
+    local mejorVisible, dv, mejorAny, da = nil, math.huge, nil, math.huge
+    for _, pl in ipairs(Players:GetPlayers()) do
+        if pl ~= LP and IsEnemy(pl) then
+            local m = pl.Character
+            local hum = m and m:FindFirstChildOfClass("Humanoid")
+            local parte = m and ZeronilHubParteZona(m)
+            if hum and hum.Health > 0 and parte then
+                local d = (parte.Position - raiz.Position).Magnitude
+                if d < da then mejorAny, da = parte, d end
+                if d < dv then
+                    knifeParams.FilterDescendantsInstances = { ch, m }
+                    if not Workspace:Raycast(cam2.CFrame.Position, parte.Position - cam2.CFrame.Position, knifeParams) then
+                        mejorVisible, dv = parte, d
+                    end
+                end
+            end
+        end
+    end
+    if libre then return mejorVisible or mejorAny end
+    ZeronilHubSK.cache = ZeronilHubSK.wall and mejorVisible or (mejorVisible or mejorAny)
+    return ZeronilHubSK.cache
+end
+
+local function ZeronilHubLanzarRafaga()
+    if ZeronilHubAT.ocupado then return end
+    local ch = LP.Character
+    local hum = ch and ch:FindFirstChildOfClass("Humanoid")
+    local tool = ch and ch:FindFirstChildOfClass("Tool")
+    if not (hum and hum.Health > 0 and tool and ZeronilHubSK.esCuch(tool)) then return end
+    if not firesignal then return end
+    local pt = ZeronilHubSK.pick(true)
+    if not (pt and pt.Parent) then return end
+    if ZeronilHubAT.wall then
+        local cam2 = Workspace.CurrentCamera
+        if not cam2 then return end
+        knifeParams.FilterDescendantsInstances = { ch, pt.Parent }
+        local rayo = Workspace:Raycast(cam2.CFrame.Position, pt.Position - cam2.CFrame.Position, knifeParams)
+        if rayo then return end
+    end
+    ZeronilHubAT.ocupado = true
+    task.spawn(function()
+        local cam2 = Workspace.CurrentCamera
+        local v = cam2 and cam2.ViewportSize or Vector2.new(800, 400)
+        local centro = Vector2.new(v.X * 0.5, v.Y * 0.5)
+        ZeronilHubAT.auto = true
+        local marca = os.clock()
+        ZeronilHubAT.autoT = marca
+        task.delay(1.2, function() if ZeronilHubAT.autoT == marca then ZeronilHubAT.auto = false end end)
+        if ZeronilHubAT.modoRafaga then
+            local n = math.max(1, math.floor(tonumber(ZeronilHubAT.rafaga) or 1))
+            for i = 1, n do
+                pcall(firesignal, UserInputService.TouchTapInWorld, centro, false)
+                if i < n then task.wait(0.08) end
+            end
+        else
+            pcall(firesignal, UserInputService.TouchTapInWorld, centro, false)
+        end
+        task.wait(0.5)
+        ZeronilHubAT.ocupado = false
+    end)
+end
+
+local ZeronilHubHooks = { Enabled = false, Metatable = nil, IndexHook = nil, ResolvingRay = false }
+genv.ZeronilHubHooks = ZeronilHubHooks
+local mouseObj = LP:GetMouse()
+
+local function ZeronilHubKnifeActive()
+    return ZeronilHubSK.on or ZeronilHubAT.on
+end
+
+local function ZeronilHubRestoreKnifeHooks()
+    ZeronilHubHooks.Enabled = false
+    local mt = ZeronilHubHooks.Metatable
+    if not mt or type(setreadonly) ~= "function" then return end
+    if not pcall(setreadonly, mt, false) then return end
+    pcall(function()
+        if mt.__index == ZeronilHubHooks.IndexHook then mt.__index = ZeronilHubHooks.OriginalIndex end
+    end)
+    pcall(setreadonly, mt, ZeronilHubHooks.WasReadonly)
+    ZeronilHubHooks.Metatable = nil
+    ZeronilHubHooks.IndexHook = nil
+end
+
+local function ZeronilHubInstallKnifeHooks()
+    if ZeronilHubHooks.Metatable then
+        ZeronilHubHooks.Enabled = true
+        return true
+    end
+    if type(getrawmetatable) ~= "function" or type(setreadonly) ~= "function" then return false end
+    local ok, mt = pcall(getrawmetatable, mouseObj)
+    if not ok or not mt then return false end
+    local originalIndex = mt.__index
+    if type(originalIndex) ~= "function" and type(originalIndex) ~= "table" then return false end
+    local wasReadonly = true
+    if type(isreadonly) == "function" then
+        local s, r = pcall(isreadonly, mt)
+        if s and type(r) == "boolean" then wasReadonly = r end
+    end
+    local function originalLookup(self, key)
+        if type(originalIndex) == "function" then return originalIndex(self, key) end
+        return originalIndex[key]
+    end
+    local indexHook = function(self, key)
+        if ZeronilHubHooks.Enabled and self == mouseObj and ZeronilHubSK.on and not ZeronilHubEstaEnLobby()
+            and (key == "Hit" or key == "Target" or key == "UnitRay")
+            and (type(checkcaller) ~= "function" or not checkcaller()) then
+            local ch = LP.Character
+            local eq = ch and ch:FindFirstChildOfClass("Tool")
+            if eq and ZeronilHubSK.esCuch(eq) then
+                local okp, pt = pcall(ZeronilHubSK.pick)
+                if okp and pt and pt.Parent then
+                    if key == "Target" then return pt end
+                    if key == "Hit" then return CFrame.new(pt.Position) end
+                    local cam2 = Workspace.CurrentCamera
+                    local origin = cam2 and cam2.CFrame.Position or pt.Position
+                    local dir = pt.Position - origin
+                    if dir.Magnitude > 0.001 then return Ray.new(origin, dir.Unit) end
+                end
+            end
+        end
+        return originalLookup(self, key)
+    end
+    if not pcall(setreadonly, mt, false) then return false end
+    local installed = pcall(function() mt.__index = indexHook end)
+    pcall(setreadonly, mt, wasReadonly)
+    if not installed then return false end
+    ZeronilHubHooks.Metatable = mt
+    ZeronilHubHooks.OriginalIndex = originalIndex
+    ZeronilHubHooks.IndexHook = indexHook
+    ZeronilHubHooks.WasReadonly = wasReadonly
+    ZeronilHubHooks.Enabled = true
+    return true
+end
+
+local function ZeronilHubUpdateKnifeHooks()
+    if ZeronilHubKnifeActive() then ZeronilHubInstallKnifeHooks() else ZeronilHubRestoreKnifeHooks() end
+end
+
+local function anyAimbotActive()
+    return aimbotState.autoShootEnabled or aimbotState.autoShootAgresivoEnabled
+        or aimbotState.silentAimManualEnabled or aimbotState.silentAimFovEnabled
+end
+
+genv.ZeronilHub_atConn = RunService.Heartbeat:Connect(function()
+    if not ZeronilHubAT.on then return end
+    if os.clock() - ZeronilHubAT.ultimo < ZeronilHubAT.cada then return end
+    ZeronilHubAT.ultimo = os.clock()
+    pcall(ZeronilHubLanzarRafaga)
+end)
+
+local oldNamecall
+pcall(function()
+    if hookmetamethod and getnamecallmethod and checkcaller then
+        oldNamecall = hookmetamethod(game, "__namecall", function(self, ...)
+            local method = getnamecallmethod()
+            if checkcaller() then return oldNamecall(self, ...) end
+
+            if method == "Raycast" and self == workspace then
+                local target = aimbotState.TargetPart
+                if target and target.Parent and anyAimbotActive() then
+                    local origin, direction, params = ...
+                    if typeof(direction) == "Vector3" and direction.Magnitude > 20 then
+                        local camNow = Workspace.CurrentCamera
+                        local camOrigin = camNow and camNow.CFrame.Position or origin
+                        if (origin - camOrigin).Magnitude >= 1 then
+                            local aimPos = target.Position
+                            local newDir = (aimPos - origin).Unit * 5000
+                            return oldNamecall(self, origin, newDir, params)
+                        end
+                    end
+                elseif target and not target.Parent then
+                    aimbotState.TargetPart = nil
+                end
+            end
+
+            if method == "FireServer" and typeof(self) == "Instance" then
+                local a = table.pack(...)
+                if a[1] == "bb15e94b-1af0-48fe-be2b-b2f9e007565a" then
+                    ZeronilHubSK.capturado = self
+                    ZeronilHubKillRemote = self
+                end
+                if a[1] == "959d5e90-231d-4f6e-8861-050e2c22b938" and typeof(a[2]) == "CFrame" and typeof(a[3]) == "Vector3" then
+                    ZeronilHubSK.lanzRemote = self
+                    ZeronilHubHooks.ResolvingRay = true
+                    local okp, pt = pcall(ZeronilHubSK.pick)
+                    ZeronilHubHooks.ResolvingRay = false
+                    local fs = self.FireServer
+                    local redir = ZeronilHubSK.on or ZeronilHubAT.auto
+                    if redir and okp and pt and pt.Parent then
+                        local hrp = pt.Parent:FindFirstChild("HumanoidRootPart")
+                        a[2] = CFrame.new(hrp and hrp.Position or pt.Position)
+                    end
+                    fs(self, table.unpack(a, 1, a.n))
+                    if redir and ZeronilHubSK.tp and okp and pt and pt.Parent then
+                        task.spawn(ZeronilHubSK.matar, pt)
+                    end
+                    return
+                end
+            end
+
+            if method == "FindPartOnRayWithIgnoreList" and self == workspace and not ZeronilHubHooks.ResolvingRay then
+                if ZeronilHubSK.on or ZeronilHubAT.auto then
+                    local ray = (...)
+                    local rayoOk = typeof(ray) == "Ray" and math.abs(ray.Direction.Magnitude - 1000) < 1
+                    if rayoOk then
+                        local ch = LP.Character
+                        local eq = ch and ch:FindFirstChildOfClass("Tool")
+                        if eq and ZeronilHubSK.esCuch(eq) then
+                            ZeronilHubHooks.ResolvingRay = true
+                            local okp, pt = pcall(ZeronilHubSK.pick)
+                            ZeronilHubHooks.ResolvingRay = false
+                            if okp and pt and pt.Parent then
+                                local hrp = pt.Parent:FindFirstChild("HumanoidRootPart") or pt
+                                local visible = pt
+                                if visible.Transparency >= 1 then
+                                    visible = pt.Parent:FindFirstChild("UpperTorso") or pt.Parent:FindFirstChild("Torso") or pt.Parent:FindFirstChild("Head") or pt
+                                end
+                                if visible.Transparency < 1 then
+                                    return visible, hrp.Position, Vector3.new(0, 1, 0), visible.Material
+                                end
+                            end
+                        end
+                    end
+                end
+            end
+
+            return oldNamecall(self, ...)
+        end)
+    end
+end)
+
+task.spawn(function()
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    while EspGui.Parent do
+        if not aimbotState.autoSacarArmaEnabled then
+            task.wait(0.25)
+            continue
+        end
+        if ZeronilHubEstaEnLobby() then
+            task.wait(0.25)
+            continue
+        end
+        local char = LP.Character
+        local hum = char and char:FindFirstChildOfClass("Humanoid")
+        if not char or not hum or not char:FindFirstChild("HumanoidRootPart") then
+            task.wait(0.2)
+            continue
+        end
+        local origin = char:FindFirstChild("Head") and char.Head.Position or char.HumanoidRootPart.Position
+        local hay = false
+        for _, p in ipairs(Players:GetPlayers()) do
+            if p ~= LP and IsEnemy(p) and p.Character then
+                local tp = p.Character:FindFirstChild("Head") or p.Character:FindFirstChild("HumanoidRootPart")
+                if tp then
+                    params.FilterDescendantsInstances = { char, p.Character }
+                    if not Workspace:Raycast(origin, tp.Position - origin, params) then
+                        hay = true
+                        break
+                    end
+                end
+            end
+        end
+        if hay then
+            local gun = nil
+            local bp = LP:FindFirstChildOfClass("Backpack")
+            for _, t in ipairs(char:GetChildren()) do
+                if ZeronilHubEsPistola(t) then gun = t break end
+            end
+            if not gun and bp then
+                for _, t in ipairs(bp:GetChildren()) do
+                    if ZeronilHubEsPistola(t) then gun = t break end
+                end
+            end
+            if gun and gun.Parent ~= char then
+                pcall(function() hum:EquipTool(gun) end)
+            end
+        end
+        task.wait(0.15)
+    end
+end)
+
+task.spawn(function()
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    while EspGui.Parent do
+        if not (aimbotState.autoShootEnabled or aimbotState.autoShootAgresivoEnabled) or ZeronilHubEstaEnLobby() then
+            task.wait(0.2)
+            continue
+        end
+        local char = LP.Character
+        if not char or not char:FindFirstChild("HumanoidRootPart") then
+            task.wait(0.15)
+            continue
+        end
+        local arma = char:FindFirstChildOfClass("Tool")
+        if not arma or not arma:FindFirstChild("Handle") or ZeronilHubSK.esCuch(arma) then
+            aimbotState.TargetPart = nil
+            task.wait(0.15)
+            continue
+        end
+        local closestPart, shortest = nil, math.huge
+        local myPos = char.HumanoidRootPart.Position
+        local headPos = char:FindFirstChild("Head") and char.Head.Position or myPos
+        for _, p in pairs(Players:GetPlayers()) do
+            if p ~= LP and IsEnemy(p) then
+                local eChar = p.Character
+                local eHum = eChar and eChar:FindFirstChildOfClass("Humanoid")
+                if eHum and eHum.Health > 0 then
+                    params.FilterDescendantsInstances = { char, eChar }
+                    local function Proc(part)
+                        local d = (part.Position - myPos).Magnitude
+                        if d < shortest then
+                            if not Workspace:Raycast(headPos, part.Position - headPos, params) then
+                                shortest = d
+                                closestPart = part
+                            end
+                        end
+                    end
+                    if aimbotState.autoShootAgresivoEnabled or aimbotState.autoShootTargetPart == "Cuerpo Completo" then
+                        for _, part in ipairs(eChar:GetChildren()) do
+                            if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then Proc(part) end
+                        end
+                    elseif aimbotState.autoShootTargetPart == "Cabeza" then
+                        local h = eChar:FindFirstChild("Head")
+                        if h then Proc(h) end
+                    else
+                        for _, n in ipairs({ "UpperTorso", "Torso", "HumanoidRootPart" }) do
+                            local pt = eChar:FindFirstChild(n)
+                            if pt then Proc(pt) end
+                        end
+                    end
+                end
+            end
+        end
+        if closestPart then
+            aimbotState.TargetPart = closestPart
+            pcall(function()
+                arma:Activate()
+                task.delay(0.05, function()
+                    if arma.Parent == char then arma:Deactivate() end
+                end)
+            end)
+            task.wait(0.2)
+        else
+            aimbotState.TargetPart = nil
+            task.wait(0.1)
+        end
+    end
+end)
+
+task.spawn(function()
+    local params = RaycastParams.new()
+    params.FilterType = Enum.RaycastFilterType.Exclude
+    while EspGui.Parent do
+        if not (aimbotState.silentAimManualEnabled or aimbotState.silentAimFovEnabled) or ZeronilHubEstaEnLobby() then
+            task.wait(0.2)
+            continue
+        end
+        local cam2 = Workspace.CurrentCamera
+        local char = LP.Character
+        if not cam2 or not char or not char:FindFirstChild("HumanoidRootPart") then
+            task.wait(0.15)
+            continue
+        end
+        local closestPart, shortestCenter, shortestDist = nil, math.huge, math.huge
+        local myPos = char.HumanoidRootPart.Position
+        local headPos = char:FindFirstChild("Head") and char.Head.Position or myPos
+        for _, p in pairs(Players:GetPlayers()) do
+            if p ~= LP and IsEnemy(p) then
+                local eChar = p.Character
+                local eHum = eChar and eChar:FindFirstChildOfClass("Humanoid")
+                if eHum and eHum.Health > 0 then
+                    local parts = {}
+                    if aimbotState.silentAimTargetPart == "Cabeza" then
+                        local h = eChar:FindFirstChild("Head")
+                        if h then table.insert(parts, h) end
+                    elseif aimbotState.silentAimTargetPart == "Torso" then
+                        for _, n in ipairs({ "UpperTorso", "Torso", "HumanoidRootPart" }) do
+                            local pt = eChar:FindFirstChild(n)
+                            if pt then table.insert(parts, pt) end
+                        end
+                    else
+                        for _, part in ipairs(eChar:GetChildren()) do
+                            if part:IsA("BasePart") and part.Name ~= "HumanoidRootPart" then
+                                table.insert(parts, part)
+                            end
+                        end
+                    end
+                    params.FilterDescendantsInstances = { char, eChar }
+                    for _, part in ipairs(parts) do
+                        local dist = (part.Position - myPos).Magnitude
+                        local sp, on = cam2:WorldToViewportPoint(part.Position)
+                        local distToCenter = (Vector2.new(sp.X, sp.Y) - Vector2.new(cam2.ViewportSize.X/2, cam2.ViewportSize.Y/2)).Magnitude
+                        local okFilter = false
+                        if aimbotState.silentAimFovEnabled then
+                            if on and distToCenter <= fovRadius and distToCenter < shortestCenter then okFilter = true end
+                        elseif aimbotState.silentAimManualEnabled and dist < shortestDist then
+                            okFilter = true
+                        end
+                        if okFilter and not Workspace:Raycast(headPos, part.Position - headPos, params) then
+                            if aimbotState.silentAimFovEnabled then shortestCenter = distToCenter
+                            else shortestDist = dist end
+                            closestPart = part
+                        end
+                    end
+                end
+            end
+        end
+        if closestPart then
+            aimbotState.TargetPart = closestPart
+        elseif not aimbotState.autoShootEnabled and not aimbotState.autoShootAgresivoEnabled then
+            aimbotState.TargetPart = nil
+        end
+        task.wait(0.1)
+    end
+end)
+
+RunService.RenderStepped:Connect(function()
+    local cam = Workspace.CurrentCamera
+    if fovVisiblePreference and cam then
+        FovFrame.Position = UDim2.fromOffset(cam.ViewportSize.X/2, cam.ViewportSize.Y/2)
+        FovFrame.Size = UDim2.fromOffset(fovRadius*2, fovRadius*2)
+        local hasTarget = aimbotState.TargetPart ~= nil
+        FovStroke.Color = hasTarget and Color3.fromRGB(0, 255, 100) or Color3.fromRGB(255, 255, 255)
+        FovFrame.Visible = true
+    else
+        FovFrame.Visible = false
+    end
+end)
+
+local TabKnife = Window:Tab({ Title = "KNIFE" })
+local TabAimbot = Window:Tab({ Title = "AIMBOT" })
+local TabEsp = Window:Tab({ Title = "ESP" })
+
+TabKnife:Section({ Title = "SILENT AIM CON CUCHILLO" })
+TabKnife:Toggle({
+    Title = "Silent Aim con cuchillo",
+    Value = false,
+    Callback = function(v)
+        ZeronilHubSK.on = v
+        ZeronilHubSK.cache, ZeronilHubSK.t = nil, 0
+        ZeronilHubUpdateKnifeHooks()
+        Notify("ZeronilHub KNIFE", "Silent Knife " .. (v and "ON" or "OFF"), 2)
+    end
+})
+TabKnife:Toggle({
+    Title = "Cuchillo directo al enemigo",
+    Value = true,
+    Callback = function(v) ZeronilHubSK.tp = v end
+})
+TabKnife:Toggle({
+    Title = "Wall check",
+    Value = true,
+    Callback = function(v)
+        ZeronilHubSK.wall = v
+        ZeronilHubSK.cache, ZeronilHubSK.t = nil, 0
+    end
+})
+TabKnife:Dropdown({
+    Title = "Zona de impacto",
+    Values = { "Torso", "Cabeza" },
+    Value = "Torso",
+    Callback = function(v)
+        if type(v) == "table" then v = v[1] end
+        if v == "Cabeza" or v == "Torso" then ZeronilHubSK.zona = v end
+    end
+})
+
+TabKnife:Section({ Title = "AUTO LANZADO" })
+TabKnife:Toggle({
+    Title = "Auto lanzado",
+    Value = false,
+    Callback = function(v)
+        ZeronilHubAT.on = v
+        ZeronilHubAT.ultimo = 0
+        ZeronilHubUpdateKnifeHooks()
+        ZeronilHubSK.cache, ZeronilHubSK.t = nil, 0
+        Notify("ZeronilHub KNIFE", "Auto Lanzado " .. (v and "ON" or "OFF"), 2)
+    end
+})
+TabKnife:Toggle({
+    Title = "Wall check (Auto lanzado)",
+    Value = true,
+    Callback = function(v) ZeronilHubAT.wall = v end
+})
+TabKnife:Dropdown({
+    Title = "Modo del auto lanzado",
+    Values = { "Normal", "Rafaga" },
+    Value = "Normal",
+    Callback = function(v)
+        if type(v) == "table" then v = v[1] end
+        ZeronilHubAT.modoRafaga = (v == "Rafaga")
+    end
+})
+TabKnife:Slider({
+    Title = "Cuchillos por rafaga",
+    Step = 1,
+    Value = { Min = 1, Max = 100, Default = 3 },
+    Callback = function(v) ZeronilHubAT.rafaga = math.max(1, math.floor(tonumber(v) or 3)) end
+})
+TabKnife:Slider({
+    Title = "Segundos entre rafagas",
+    Step = 0.1,
+    Value = { Min = 0.3, Max = 5, Default = 1.2 },
+    Callback = function(v) ZeronilHubAT.cada = math.clamp(tonumber(v) or 1.2, 0.3, 5) end
+})
+
+TabAimbot:Section({ Title = "AUTO SHOOT" })
+TabAimbot:Toggle({
+    Title = "Auto Shoot [Normal]",
+    Value = false,
+    Callback = function(v)
+        aimbotState.autoShootEnabled = v
+        if not v and not aimbotState.autoShootAgresivoEnabled then
+            aimbotState.TargetPart = nil
+        end
+    end
+})
+TabAimbot:Toggle({
+    Title = "Auto Shoot [Agresivo]",
+    Value = false,
+    Callback = function(v)
+        aimbotState.autoShootAgresivoEnabled = v
+        if not v and not aimbotState.autoShootEnabled then
+            aimbotState.TargetPart = nil
+        end
+    end
+})
+TabAimbot:Dropdown({
+    Title = "Target Parte",
+    Values = { "Cabeza", "Torso", "Cuerpo Completo" },
+    Value = "Cabeza",
+    Callback = function(v) aimbotState.autoShootTargetPart = v end
+})
+
+TabAimbot:Section({ Title = "SILENT AIM" })
+TabAimbot:Toggle({
+    Title = "Silent Aim",
+    Value = false,
+    Callback = function(v)
+        aimbotState.silentAimManualEnabled = v
+        if not v and not aimbotState.autoShootEnabled and not aimbotState.autoShootAgresivoEnabled then
+            aimbotState.TargetPart = nil
+        end
+    end
+})
+TabAimbot:Dropdown({
+    Title = "Silent Target",
+    Values = { "Cabeza", "Torso", "Cuerpo Completo" },
+    Value = "Cabeza",
+    Callback = function(v) aimbotState.silentAimTargetPart = v end
+})
+TabAimbot:Toggle({
+    Title = "Silent Aim [FOV]",
+    Value = false,
+    Callback = function(v)
+        aimbotState.silentAimFovEnabled = v
+        if not v and not aimbotState.silentAimManualEnabled and not aimbotState.autoShootEnabled and not aimbotState.autoShootAgresivoEnabled then
+            aimbotState.TargetPart = nil
+        end
+    end
+})
+TabAimbot:Toggle({
+    Title = "Mostrar FOV",
+    Value = false,
+    Callback = function(v) fovVisiblePreference = v end
+})
+TabAimbot:Slider({
+    Title = "Tamano del FOV",
+    Value = { Min = 10, Max = 800, Default = 120 },
+    Callback = function(v) fovRadius = v end
+})
+TabAimbot:Toggle({
+    Title = "Auto sacar arma",
+    Value = false,
+    Callback = function(v) aimbotState.autoSacarArmaEnabled = v end
+})
+
+TabEsp:Section({ Title = "ESP" })
+TabEsp:Toggle({
+    Title = "Enable ESP",
+    Value = false,
+    Callback = function(v)
+        espEnabled = v
+        rebuildAllESP()
+    end
+})
+TabEsp:Toggle({
+    Title = "Box",
+    Value = false,
+    Callback = function(v) espBoxEnabled = v end
+})
+TabEsp:Toggle({
+    Title = "Tracer",
+    Value = false,
+    Callback = function(v) espTracerEnabled = v end
+})
+TabEsp:Toggle({
+    Title = "Skeleton",
+    Value = false,
+    Callback = function(v) espSkeletonEnabled = v end
+})
+TabEsp:Slider({
+    Title = "Max Distance",
+    Step = 50,
+    Value = { Min = 50, Max = 3000, Default = 1500 },
+    Callback = function(v) MAX_ESP_DISTANCE = v end
+})
+TabEsp:Colorpicker({
+    Title = "ESP Color",
+    Default = Color3.fromRGB(255, 80, 110),
+    Callback = function(c)
+        espColor = c
+        for _, d in pairs(ESP_Data) do
+            if d.boxStroke then d.boxStroke.Color = c end
+            if d.tracer then d.tracer.BackgroundColor3 = c end
+            for _, line in pairs(d.skeleton) do line.BackgroundColor3 = c end
+        end
+    end
+})
+
+ZeronilHubLimp[#ZeronilHubLimp + 1] = function()
+    ZeronilHubAT.on = false
+    pcall(function() if genv.ZeronilHub_atConn then genv.ZeronilHub_atConn:Disconnect() end end)
+    ZeronilHubRestoreKnifeHooks()
+    genv.ZeronilHub_AT = nil
+    genv.ZeronilHub_SK = nil
+    genv.ZeronilHubHooks = nil
+end
+
+genv.__ZeronilHubLimpiar = function()
+    for i = #ZeronilHubLimp, 1, -1 do
+        pcall(ZeronilHubLimp[i])
+    end
+end
+genv.ZeronilHub_KnifeCleanup = genv.__ZeronilHubLimpiar
