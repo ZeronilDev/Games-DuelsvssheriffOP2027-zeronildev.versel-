@@ -6,7 +6,7 @@ local USADAS     = "ZeronilHub_usadas.txt"
 local HORAS_KEY  = 7    -- la key dura estas horas desde que se usa por primera vez
 
 -- Pon aqui el link raw (https://...) o el ID (solo numero) de cada cosa. Vacio = no se usa.
-local FONDO_IMG  = ""   -- foto de fondo (jpg/png)
+local FONDO_IMG  = ""   -- foto de fondo = " rbxassetid://115427659120537"
 local VOZ_AUDIO  = ""   -- voz: "ZERONILHUB EL MEJOR SCRIPT DE EL MOMENTO" (mp3/ogg)
 local MUSICA     = ""   -- music Nuts = 112779667409222
 local MUSICA_SEG = 23   -- segundos que suena la musica
